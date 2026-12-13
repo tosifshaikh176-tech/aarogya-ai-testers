@@ -32,5 +32,19 @@ if [ -n "${LLM_BASE_URL:-}" ]; then
   done
   export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 API_TIMEOUT_MS="${API_TIMEOUT_MS:-600000}"
   llm_host=${LLM_BASE_URL#*://}; llm_host=${llm_host%%/*}
+  if [[ "${LLM_BASE_URL%/}" == *integrate.api.nvidia.com* || "${LLM_BASE_URL%/}" == */chat/completions ]]; then
+    _upstream="${LLM_BASE_URL%/}"
+    [[ "$_upstream" != */chat/completions ]] && _upstream="${_upstream%/v1}/v1/chat/completions"
+    export OPENAI_PROXY_UPSTREAM="$_upstream" OPENAI_PROXY_API_KEY="$LLM_API_KEY" OPENAI_PROXY_MODEL="$MODEL"
+    _px_port="${OPENAI_PROXY_PORT:-4100}"
+    if [ "${LLM_ENV_NO_DAEMON:-0}" != "1" ]; then
+      python3 "$(dirname "${BASH_SOURCE[0]}")/openai_proxy.py" > "${RUNNER_TEMP:-/tmp}/openai_proxy.log" 2>&1 &
+      for _ in $(seq 1 30); do
+        python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${_px_port}/health', timeout=1)" >/dev/null 2>&1 && break
+        sleep 0.2
+      done
+    fi
+    export ANTHROPIC_BASE_URL="http://127.0.0.1:${_px_port}" ANTHROPIC_AUTH_TOKEN="local-proxy"
+  fi
   echo "Model $MODEL through ${llm_host##*@}"
 fi
